@@ -130,6 +130,8 @@ public final class OfficialLiveCatalog {
         add(channels, "cctv-4-asia", "CCTV-4 Asia", "cctv4/m/");
         add(channels, "cctv-4-europe", "CCTV-4 Europe", "cctveurope/m/");
         add(channels, "cctv-4-america", "CCTV-4 America", "cctvamerica/m/");
+        channels.add(new OfficialLiveChannel("cctv-4k", "CCTV-4K", Yangshipin.UHD, ""));
+        channels.add(new OfficialLiveChannel("cctv-16-4k", "CCTV-16 4K", Yangshipin.OLYMPIC_UHD, ""));
         return Collections.unmodifiableList(channels);
     }
 

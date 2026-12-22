@@ -27,17 +27,19 @@ public class OfficialLiveCatalogTest {
             {"cctv-17", "CCTV-17", "cctv17/m/"}, {"cctv-5plus", "CCTV-5+", "cctv5plus/m/"},
             {"cctv-4-asia", "CCTV-4 Asia", "cctv4/m/"},
             {"cctv-4-europe", "CCTV-4 Europe", "cctveurope/m/"},
-            {"cctv-4-america", "CCTV-4 America", "cctvamerica/m/"}
+            {"cctv-4-america", "CCTV-4 America", "cctvamerica/m/"},
+            {"cctv-4k", "CCTV-4K", Yangshipin.UHD},
+            {"cctv-16-4k", "CCTV-16 4K", Yangshipin.OLYMPIC_UHD}
         };
         LiveChannelGroup group = OfficialLiveCatalog.toGroup(4, 12);
         assertEquals("官方直播", group.getGroupName());
         assertEquals(4, group.getGroupIndex());
         assertEquals("", group.getGroupPassword());
-        assertEquals(21, group.getLiveChannels().size());
+        assertEquals(23, group.getLiveChannels().size());
         for (int i = 0; i < expected.length; i++) {
             OfficialLiveChannel channel = OfficialLiveCatalog.builtIn().get(i);
             LiveChannelItem item = group.getLiveChannels().get(i);
-            String url = "https://tv.cctv.com/live/" + expected[i][2];
+            String url = i >= 21 ? expected[i][2] : "https://tv.cctv.com/live/" + expected[i][2];
             assertEquals(expected[i][0], channel.getId());
             assertEquals(expected[i][1], channel.getName());
             assertEquals(url, channel.getPageUrl());
@@ -87,7 +89,7 @@ public class OfficialLiveCatalogTest {
         assertEquals(1, fallback.size());
         assertTrue(OfficialLiveCatalog.isTrustedGroup(fallback.get(0)));
         assertEquals(0, fallback.get(0).getGroupIndex());
-        assertEquals(21, fallback.get(0).getLiveChannels().size());
+        assertEquals(23, fallback.get(0).getLiveChannels().size());
         assertEquals(1, failed.size()); // Doesn't clear the shared config while preparing fallback.
         assertEquals(1, OfficialLiveCatalog.fallbackGroups(fallback).size());
     }
@@ -117,14 +119,14 @@ public class OfficialLiveCatalogTest {
         assertTrue(item.getUrl().startsWith("https://tv.cctv.com/live/"));
     }
 
-    @Test public void builtInCatalogContainsTheTwentyOneCctvEntrances() {
+    @Test public void builtInCatalogContainsTheTwentyThreeCctvEntrances() {
         List<OfficialLiveChannel> channels = OfficialLiveCatalog.builtIn();
 
-        assertEquals(21, channels.size());
+        assertEquals(23, channels.size());
         assertEquals("cctv-1", channels.get(0).getId());
         assertEquals("cctv-5plus", channels.get(17).getId());
         assertEquals("cctv-4-america", channels.get(20).getId());
-        assertEquals(21, new HashSet<String>(ids(channels)).size());
+        assertEquals(23, new HashSet<String>(ids(channels)).size());
         for (OfficialLiveChannel channel : channels) {
             assertTrue(OfficialLiveUrlPolicy.isAllowedPageUrl(channel.getPageUrl()));
         }
@@ -133,6 +135,7 @@ public class OfficialLiveCatalogTest {
     @Test public void cctvNineUsesMobileDocumentaryPageAndFourteenUsesChildPage() {
         String base = "https://tv.cctv.com/live/";
         for (OfficialLiveChannel channel : OfficialLiveCatalog.builtIn()) {
+            if (Yangshipin.isPlayer(channel.getPageUrl())) continue;
             if ("cctv-9".equals(channel.getId())) {
                 assertEquals(base + "cctvjilu/m/", channel.getPageUrl());
                 assertTrue(channel.getPageUrl().contains("/m/"));
@@ -162,7 +165,7 @@ public class OfficialLiveCatalogTest {
 
         assertEquals("官方直播", group.getGroupName());
         assertEquals(4, group.getGroupIndex());
-        assertEquals(21, group.getLiveChannels().size());
+        assertEquals(23, group.getLiveChannels().size());
         LiveChannelItem first = group.getLiveChannels().get(0);
         assertEquals(0, first.getChannelIndex());
         assertEquals(13, first.getChannelNum());

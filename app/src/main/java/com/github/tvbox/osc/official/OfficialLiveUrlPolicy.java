@@ -22,6 +22,7 @@ public final class OfficialLiveUrlPolicy {
 
     public static boolean isAllowedPageUrl(String value) {
         if (value == null || value.trim().isEmpty()) return false;
+        if (Yangshipin.isPlayer(value)) return true;
         try {
             URI uri = new URI(value.trim());
             String rawPath = uri.getRawPath();

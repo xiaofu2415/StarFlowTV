@@ -2,6 +2,9 @@ package com.github.tvbox.osc.ui.official;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.os.SystemClock;
+import android.util.Log;
+import com.github.tvbox.osc.official.Yangshipin;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -39,7 +42,20 @@ public final class OfficialLiveWebViewController {
     private static final String FULLSCREEN_ASSET = "official_live_fullscreen.js";
     private static final String EXIT_WEB_FULLSCREEN_SCRIPT =
             "window.__starflowOfficialFullscreen&&window.__starflowOfficialFullscreen.exit();";
-    private static final long RESOLUTION_REPORT_DELAY_MS = 1200L;
+    private static final String TIMING = "StarFlowSwitch";
+    private final String yspScript;
+    private volatile Yangshipin route;
+    private int generation;
+    private long startedAt;
+    private long pageMs;
+    private boolean paused;
+    private boolean bootstrapped;
+    private boolean inPage;
+    private boolean terminal;
+    private String reported = "";
+    private String original;
+    private Runnable watchdog;
+    private boolean originalSite;
 
     public interface Listener {
         void onLoading(String url);
@@ -75,6 +91,7 @@ public final class OfficialLiveWebViewController {
                                          @NonNull ViewGroup container,
                                          @NonNull Listener listener) {
         this.context = context;
+        this.yspScript = readAsset(context, "official_ysp.js");
         this.container = container;
         this.listener = listener;
         this.loadingView = container.findViewById(R.id.officialLiveWebLoading);
@@ -86,8 +103,7 @@ public final class OfficialLiveWebViewController {
         qualityPreference = normalizeQualityPreference(preference);
         WebView view = webView;
         if (view != null && requestTracker.isActive()) {
-            applyQualityPreference(view);
-            scheduleResolutionReport(view);
+            if (route == null) applyQualityPreference(view);
         }
     }
 
@@ -106,6 +122,36 @@ public final class OfficialLiveWebViewController {
             return;
         }
 
+        original = pageUrl.trim();
+        startedAt = SystemClock.elapsedRealtime();
+        originalSite = false;
+        Yangshipin next = Yangshipin.find(original);
+        boolean reuse = route != null && next != null && route != next && readyNotified
+                && !terminal && webFullscreenActive && webView != null && requestTracker.isActive();
+        route = next;
+        if (reuse) {
+            WebView view = webView;
+            int ticket = beginAttempt(true);
+            requestTracker.begin(next.url);
+            listener.onLoading(original);
+            if (!current(view, ticket)) return;
+            setLoadingVisible(true);
+            view.evaluateJavascript("!!(window.__starflowYsp && window.__starflowYsp.start("
+                    + next.arguments() + ",true))", result -> {
+                if (!current(view, ticket)) return;
+                if (!"true".equals(result)) {
+                    openDocument(next.url);
+                    return;
+                }
+                poll(view, ticket);
+            });
+            return;
+        }
+        openDocument(next == null ? original : next.url);
+    }
+
+    private void openDocument(String pageUrl) {
+        int ticket = beginAttempt(false);
         // Official-to-official switching rotates between two WebView instances.
         // Callbacks from the parked instance are rejected by the existing
         // "view != webView" guard, while the next channel avoids cold WebView setup.
@@ -132,22 +178,47 @@ public final class OfficialLiveWebViewController {
         view.setVisibility(View.VISIBLE);
         view.onResume();
         setLoadingVisible(true);
-        listener.onLoading(requestedUrl);
+        // Preserve the catalog address for retries, even after switching providers.
+        listener.onLoading(original);
         // Listener code may synchronously stop, release, or start another load.
-        if (view == webView && requestTracker.isActive()) view.loadUrl(requestedUrl);
+        if (!current(view, ticket)) return;
+        WebSettings settings = view.getSettings();
+        String ua = WebSettings.getDefaultUserAgent(context);
+        if (route != null) {
+            // Request the desktop TV layout while preserving the WebView's Chromium version.
+            ua = ua.replaceFirst("\\([^)]*\\)", "(X11; Linux x86_64)")
+                    .replace(" Mobile ", " ").replace("Version/4.0 ", "");
+        }
+        settings.setUserAgentString(ua);
+        settings.setMixedContentMode(route == null ? WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                : WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        view.loadUrl(requestedUrl);
     }
 
     public void onPause() {
+        paused = true;
+        generation++;
+        cancelTimeout();
         foregroundGate.onPause();
         if (webView != null) webView.onPause();
     }
 
     public void onResume() {
+        paused = false;
+        if (requestTracker.isActive() && !terminal) {
+            if (!readyNotified) {
+                startedAt = SystemClock.elapsedRealtime();
+                pageMs = -1;
+                armTimeout(generation);
+            }
+            if (bootstrapped) poll(webView, generation);
+        }
         foregroundGate.onResume();
         if (webView != null && requestTracker.isActive()) webView.onResume();
     }
 
     public void stop() {
+        invalidate();
         foregroundGate.clearPending();
         boolean hadActiveRequest = requestTracker.stop();
         hideCustomView();
@@ -169,6 +240,7 @@ public final class OfficialLiveWebViewController {
     public void release() {
         if (released) return;
         released = true;
+        invalidate();
         foregroundGate.onDestroy();
         requestTracker.stop();
         hideCustomView();
@@ -272,31 +344,108 @@ public final class OfficialLiveWebViewController {
                         + qualityPreference + "');", null);
     }
 
-    private void bootstrapVisiblePage(WebView view) {
-        if (view == null || view != webView || !requestTracker.isActive()) return;
-        setLoadingVisible(false);
-        enterWebFullscreen(view);
-        applyQualityPreference(view);
-        scheduleResolutionReport(view);
-        if (!readyNotified) {
-            readyNotified = true;
-            listener.onReady();
-        }
-        // Prepare the next official channel switch after the visible page has committed.
-        view.post(this::ensureStandbyWebView);
+    private void cancelTimeout() {
+        if (watchdog != null) container.removeCallbacks(watchdog);
+        watchdog = null;
     }
 
-    private void scheduleResolutionReport(WebView view) {
-        if (view == null) return;
-        view.postDelayed(() -> {
-            if (view != webView || !requestTracker.isActive()) return;
-            view.evaluateJavascript(
-                    "(window.__starflowOfficialFullscreen&&window.__starflowOfficialFullscreen.getResolution&&window.__starflowOfficialFullscreen.getResolution())||''",
-                    value -> {
-                        String resolution = decodeJavascriptString(value);
-                        if (!resolution.isEmpty()) listener.onResolution(resolution);
-                    });
-        }, RESOLUTION_REPORT_DELAY_MS);
+    private void invalidate() {
+        generation++;
+        cancelTimeout();
+        route = null;
+        terminal = true;
+        bootstrapped = false;
+    }
+
+    private int beginAttempt(boolean reuse) {
+        generation++;
+        inPage = reuse;
+        terminal = false;
+        bootstrapped = reuse;
+        readyNotified = false;
+        reported = "";
+        pageMs = reuse ? 0 : -1;
+        armTimeout(generation);
+        return generation;
+    }
+
+    private boolean current(WebView view, int ticket) {
+        return !released && !terminal && ticket == generation && view != null
+                && view == webView && requestTracker.isActive();
+    }
+
+    private void armTimeout(int ticket) {
+        cancelTimeout();
+        watchdog = () -> {
+            if (!current(webView, ticket) || readyNotified || paused) return;
+            Log.i(TIMING, "timeout ms=" + (SystemClock.elapsedRealtime() - startedAt)
+                    + " inPage=" + inPage + " pageMs=" + pageMs);
+            if (route != null && route.fallback == null && inPage) {
+                openDocument(route.url);
+            } else {
+                fail("央视直播未收到视频首帧");
+            }
+        };
+        container.postDelayed(watchdog, route == null ? 12000L : (inPage ? 4500L : 6500L));
+    }
+
+    private void bootstrapVisiblePage(WebView view) {
+        int ticket = generation;
+        if (!current(view, ticket) || bootstrapped) return;
+        bootstrapped = true;
+        pageMs = SystemClock.elapsedRealtime() - startedAt;
+        setLoadingVisible(false);
+        if (route == null) {
+            enterWebFullscreen(view);
+            applyQualityPreference(view);
+        } else {
+            webFullscreenActive = true;
+            view.evaluateJavascript(yspScript + "\nwindow.__starflowYsp.start("
+                    + route.arguments() + ",false);", null);
+        }
+        poll(view, ticket);
+        view.post(() -> {
+            if (current(view, ticket) && !paused) ensureStandbyWebView();
+        });
+    }
+
+    private void poll(WebView view, int ticket) {
+        if (!current(view, ticket) || paused || !webFullscreenActive) return;
+        String script = route == null
+                ? "window.__starflowOfficialFullscreen && window.__starflowOfficialFullscreen.frameSize()"
+                : "window.__starflowYsp && window.__starflowYsp.status('" + route.url
+                    + "'," + "highest".equals(qualityPreference) + ")";
+        view.evaluateJavascript(script, result -> {
+            if (!current(view, ticket) || paused || !webFullscreenActive) return;
+            String size = decodeJavascriptString(result);
+            if ("restricted".equals(size) || "low".equals(size)) {
+                terminal = true;
+                cancelTimeout();
+                setLoadingVisible(false);
+                Log.i(TIMING, "stopped reason=" + size + " channel=" + route.label);
+                return;
+            }
+            if (size.matches("[1-9][0-9]{1,4}×[1-9][0-9]{1,4}")) {
+                if (!readyNotified) {
+                    readyNotified = true;
+                    cancelTimeout();
+                    setLoadingVisible(false);
+                    long elapsed = SystemClock.elapsedRealtime() - startedAt;
+                    Log.i(TIMING, "frame ms=" + elapsed + " pageMs=" + pageMs
+                            + " inPage=" + inPage + " fallback=" + originalSite
+                            + " channel=" + (route == null ? original : route.label) + " size=" + size);
+                    listener.onReady();
+                }
+                if (!current(view, ticket)) return;
+                if (!size.equals(reported)) {
+                    reported = size;
+                    listener.onResolution(size);
+                }
+            }
+            if (current(view, ticket)) {
+                container.postDelayed(() -> poll(view, ticket), readyNotified ? 1000L : 120L);
+            }
+        });
     }
 
     private static String normalizeQualityPreference(String preference) {
@@ -316,7 +465,10 @@ public final class OfficialLiveWebViewController {
         if (!webFullscreenActive) return false;
         webFullscreenActive = false;
         WebView view = webView;
-        if (view != null) view.evaluateJavascript(EXIT_WEB_FULLSCREEN_SCRIPT, null);
+        cancelTimeout();
+        setLoadingVisible(false);
+        if (view != null) view.evaluateJavascript(route == null ? EXIT_WEB_FULLSCREEN_SCRIPT
+                : "window.__starflowYsp&&window.__starflowYsp.exit()", null);
         return true;
     }
 
@@ -384,24 +536,38 @@ public final class OfficialLiveWebViewController {
     }
 
     private void fail(String message) {
-        if (released || !requestTracker.isActive()) return;
+        if (released || terminal || !requestTracker.isActive()) return;
+        if (!readyNotified && route != null && route.fallback != null) {
+            String fallback = route.fallback;
+            route = null;
+            originalSite = true;
+            openDocument(fallback);
+            return;
+        }
         stop();
         listener.onError(message);
     }
 
     private boolean shouldBlockMainFrameNavigation(String url) {
         if (!requestTracker.isActive()) return !INTERNAL_BLANK_URL.equals(url);
-        boolean blocked = !OfficialLiveUrlPolicy.isAllowedNavigationUrl(url);
+        boolean blocked = !allowedDocument(url);
         if (blocked) fail("已拦截非央视官方直播页面");
         return blocked;
+    }
+
+    private boolean allowedDocument(String url) {
+        Yangshipin active = route;
+        return active != null ? active.url.equals(url)
+                : !Yangshipin.isPlayer(url) && OfficialLiveUrlPolicy.isAllowedNavigationUrl(url);
     }
 
     private boolean isAllowedInterceptedRequest(String url, boolean mainFrame) {
         if (!requestTracker.isActive()) return INTERNAL_BLANK_URL.equals(url);
         if (mainFrame) {
-            return OfficialLiveUrlPolicy.isAllowedNavigationUrl(url);
+            return allowedDocument(url);
         }
-        return OfficialLiveUrlPolicy.isAllowedResourceUrl(url);
+        return route == null ? OfficialLiveUrlPolicy.isAllowedResourceUrl(url)
+                : Yangshipin.allowedResource(url);
     }
 
     private static WebResourceResponse emptyResponse() {
@@ -454,7 +620,7 @@ public final class OfficialLiveWebViewController {
             if (view != webView) return true;
             if (!requestTracker.isActive()) return !INTERNAL_BLANK_URL.equals(url);
             // API 23 cannot identify iframe navigation: only block/allow, never fail.
-            return !OfficialLiveUrlPolicy.isAllowedNavigationUrl(url);
+            return !allowedDocument(url);
         }
 
         @Nullable
@@ -475,7 +641,7 @@ public final class OfficialLiveWebViewController {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
-            if (view != webView) return;
+            if (view != webView || !allowedDocument(url)) return;
             boolean transitioned = !requestTracker.matches(url);
             if (!requestTracker.transition(url)) return;
             setLoadingVisible(true);
@@ -532,6 +698,7 @@ public final class OfficialLiveWebViewController {
                 return true;
             }
             boolean notifyListener = !released && requestTracker.isActive();
+            invalidate();
             requestTracker.stop();
             hideCustomView();
             webFullscreenActive = false;

@@ -378,3 +378,108 @@ test('reports actual video resolution from the official player', () => {
     '1920×1080'
   );
 });
+
+function tvPage() {
+  const h = createHarness();
+  const context = h.context;
+  const document = context.document;
+  const video = h.video;
+  const apiPath = path.join(path.dirname(scriptPath), 'official_ysp.js');
+  const page = 'https://www.yangshipin.cn/tv/home?pid=';
+  const uh = page + '600002264', sport = page + '600099502';
+  const selected = { textContent: 'CCTV4K' };
+  const notice = { textContent: '', offsetHeight: 0 };
+  const box = h.player;
+  box.querySelector = () => notice;
+  const choices = ['蓝光 1080P','超清 720P','高清 540P'].map(textContent => ({
+    textContent, click() { h.qualityClicks.push(textContent); }
+  }));
+  const buttons = [{ textContent: 'CCTV16(4K）', click() {
+    selected.textContent = this.textContent;
+    context.location.href = sport;
+  }}];
+  document.querySelectorAll = key => key.includes('bei-list') ? choices : buttons;
+  document.querySelector = key => ({
+    '.tvSelect': selected, '.c-container': box, '.c-container .video-con video': video
+  })[key];
+  context.location = { href: uh };
+  video.removeEventListener = () => {};
+  vm.runInNewContext(fs.readFileSync(apiPath, 'utf8'), context);
+  const api = context.__starflowYsp;
+  assert.equal(api.start(uh, 'CCTV4K', false), true);
+  assert.equal(api.status(uh, true), '');
+  h.triggerFirstFrame();
+  return {h, api, selected, notice, choices, uh, sport};
+}
+
+test('YSP changes the selected channel without counting frames from the old video', () => {
+  const {api, h, uh, sport, selected} = tvPage();
+  assert.equal(api.status(uh, true),'1920×1080');
+  assert.equal(api.start(sport, 'CCTV16(4K)', true), true);
+  assert.equal(api.status(uh, true), '');
+  h.video.currentTime = 21;
+  assert.equal(api.status(sport, true), '');
+  h.trigger('emptied');
+  h.video.currentTime = 0;
+  assert.equal(api.status(sport, true), '');
+  h.triggerFirstFrame();
+  selected.textContent = 'CCTV16-HD';
+  assert.equal(api.status(sport, true), '');
+  selected.textContent = 'CCTV16(4K）';
+  assert.equal(api.status(sport, true), '1920×1080');
+  api.exit();
+  assert.equal(api.status(sport, true), '');
+});
+
+test('YSP rejects unknown buttons, rapid reentry and mismatched URLs', () => {
+  const {api, h, uh, sport} = tvPage();
+  api.status(uh, true);
+  assert.equal(api.start(sport,'CCTV16-HD',true), false);
+  assert.equal(api.start(sport,'CCTV16(4K)',true), true);
+  assert.equal(api.start(uh, 'CCTV4K',true), false);
+  h.trigger('loadstart');
+  h.context.location.href = uh;
+  assert.equal(api.status(sport,true), '');
+});
+
+test('YSP reports measured frames, never a 4K label or a quality click', () => {
+  const {api,h,choices,uh} = tvPage();
+  assert.equal(api.status(uh,true),'1920×1080');
+  assert.deepEqual(h.qualityClicks, []);
+  choices.push({textContent:'超高清 4K', click(){ h.qualityClicks.push('4K'); }});
+  assert.equal(api.status(uh,false),'1920×1080');
+  assert.equal(api.status(uh,true),'1920×1080');
+  assert.deepEqual(h.qualityClicks, ['4K']);
+  h.video.videoHeight = 2160;
+  h.video.videoWidth = 3840;
+  assert.equal(api.status(uh,true),'3840×2160');
+  api.status(uh,false);
+  assert.deepEqual(h.qualityClicks, ['4K','蓝光 1080P']);
+});
+
+test('YSP respects a visible programme restriction and does not select a quality', () => {
+  const {api,h,notice,uh} = tvPage();
+  notice.textContent = '应版权方要求，暂停提供直播信号';
+  notice.offsetHeight = 22;
+  assert.equal(api.status(uh,true), 'restricted');
+  assert.deepEqual(h.qualityClicks, []);
+});
+
+test('YSP keeps the FHD floor and does not select a mislabeled 720P tier', () => {
+  const {api,h,uh} = tvPage();
+  h.video.videoHeight = 720;
+  api.status(uh,true);
+  assert.deepEqual(h.qualityClicks,['蓝光 1080P']);
+  h.advanceStableSeconds(8);
+  assert.equal(api.status(uh,true),'low');
+  assert.equal(h.video.paused,true);
+});
+
+test('CCTV page commit and dimensions alone are not a frame', () => {
+  const h = createHarness();
+  vm.runInNewContext(fs.readFileSync(scriptPath, 'utf8'), h.context);
+  const api = h.context.__starflowOfficialFullscreen;
+  assert.equal(api.frameSize(), '');
+  h.triggerFirstFrame();
+  assert.equal(api.frameSize(), '1920×1080');
+});

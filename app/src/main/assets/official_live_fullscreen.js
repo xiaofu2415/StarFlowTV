@@ -493,6 +493,9 @@
     exit: exit,
     setQuality: setQuality,
     getQuality: function () { return qualityPreference; },
+    frameSize: function () {
+      return firstFrameSeen && boundVideo && !boundVideo.paused && !blocked ? getResolution() : '';
+    },
     getResolution: getResolution
   };
   enter();

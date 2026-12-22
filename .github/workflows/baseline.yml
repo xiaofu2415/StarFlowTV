@@ -7,6 +7,7 @@ on:
       - main
       - feat/starflowtv-foundation
       - feat/distribution-protocol-v1
+      - fix/live-fhd-floor-20261222
     paths-ignore:
       - .github/workflows/bootstrap.yml
       - docs/**
@@ -51,7 +52,7 @@ jobs:
       - name: Test and build debug and release APKs for all ABIs
         run: |
           chmod +x gradlew
-          ./gradlew \
+          ./gradlew clean --no-build-cache \
             :app:testJava32DebugUnitTest \
             :app:assembleJavaDebug :app:assembleJava32Debug :app:assembleJava64Debug \
             :app:assembleJavaRelease :app:assembleJava32Release :app:assembleJava64Release \

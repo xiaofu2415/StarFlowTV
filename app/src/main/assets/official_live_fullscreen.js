@@ -494,7 +494,8 @@
     setQuality: setQuality,
     getQuality: function () { return qualityPreference; },
     frameSize: function () {
-      return firstFrameSeen && boundVideo && !boundVideo.paused && !blocked ? getResolution() : '';
+      if (blocked) return 'low';
+      return firstFrameSeen && boundVideo && !boundVideo.paused ? getResolution() : '';
     },
     getResolution: getResolution
   };

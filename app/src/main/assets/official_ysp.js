@@ -55,14 +55,17 @@
   function tune(s, video, highest) {
     // "蓝光 1080P" is FHD. Do not click channel labels or unrelated page text.
     var target = highest ? 2160 : 1080;
+    if (s.preference !== target) { s.preference = target; s.quality = ''; }
     if (s.quality === target || (video.videoHeight >= target && (highest || video.videoHeight === target))) return;
     var items = document.querySelectorAll('.c-container .bei-list .item');
-    var best = null, rank = 0;
+    var best = null, rank = 0, uhd = null;
     for (var i = 0; i < items.length; i++) {
       var label = text(items[i]).toUpperCase();
       var h = /2160P|4K/.test(label) ? 2160 : /1080P/.test(label) ? 1080 : 0;
+      if (h === 2160) uhd = items[i];
       if (h && h <= target && h > rank) { best = items[i]; rank = h; }
     }
+    if (!best && uhd && video.videoHeight < 1080) { best = uhd; rank = 2160; }
     if (!best || rank === video.videoHeight || (rank < video.videoHeight && highest)) return;
     s.quality = target;
     best.click();

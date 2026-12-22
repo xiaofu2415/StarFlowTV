@@ -422,7 +422,7 @@ public final class OfficialLiveWebViewController {
                 terminal = true;
                 cancelTimeout();
                 setLoadingVisible(false);
-                Log.i(TIMING, "stopped reason=" + size + " channel=" + route.label);
+                Log.i(TIMING, "stopped reason=" + size + " channel=" + (route == null ? "CCTV" : route.label));
                 return;
             }
             if (size.matches("[1-9][0-9]{1,4}×[1-9][0-9]{1,4}")) {
@@ -439,7 +439,8 @@ public final class OfficialLiveWebViewController {
                 if (!current(view, ticket)) return;
                 if (!size.equals(reported)) {
                     reported = size;
-                    listener.onResolution(size);
+                    listener.onResolution(route != null && route.fallback == null
+                            && !size.equals("3840×2160") ? size + "（实际画质）" : size);
                 }
             }
             if (current(view, ticket)) {

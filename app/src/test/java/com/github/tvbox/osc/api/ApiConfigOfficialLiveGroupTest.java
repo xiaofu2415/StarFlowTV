@@ -120,7 +120,7 @@ public final class ApiConfigOfficialLiveGroupTest {
         assertTrue(OfficialLiveCatalog.isTrustedGroup(groups.get(0)));
         assertEquals(0, groups.get(0).getGroupIndex());
         assertEquals(1, remoteOfficialGroup.getGroupIndex());
-        assertEquals(21, groups.get(0).getLiveChannels().size());
+        assertEquals(OfficialLiveCatalog.builtIn().size(), groups.get(0).getLiveChannels().size());
     }
 
     @Test public void emptySameNameGroupCannotHideBuiltInCatalog() {
@@ -135,7 +135,7 @@ public final class ApiConfigOfficialLiveGroupTest {
         assertTrue(OfficialLiveCatalog.isTrustedGroup(groups.get(0)));
         assertEquals(0, groups.get(0).getGroupIndex());
         assertEquals(1, empty.getGroupIndex());
-        assertEquals(21, groups.get(0).getLiveChannels().size());
+        assertEquals(OfficialLiveCatalog.builtIn().size(), groups.get(0).getLiveChannels().size());
     }
 
     @Test public void forgedMetadataOrPlaybackUrlCannotHideBuiltInCatalog() {

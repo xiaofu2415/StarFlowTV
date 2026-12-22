@@ -13,8 +13,8 @@ public final class BuildIdentityTest {
     }
 
     @Test
-    public void releaseIdentityIsVersion1410() {
-        assertEquals("1.4.10", BuildConfig.VERSION_NAME);
-        assertEquals(16, BuildConfig.VERSION_CODE);
+    public void releaseIdentityIsVersion1411() {
+        assertEquals("1.4.11", BuildConfig.VERSION_NAME);
+        assertEquals(17, BuildConfig.VERSION_CODE);
     }
 }

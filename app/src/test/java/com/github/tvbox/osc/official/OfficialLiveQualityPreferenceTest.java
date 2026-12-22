@@ -11,12 +11,12 @@ public final class OfficialLiveQualityPreferenceTest {
         assertEquals("highest", OfficialLiveQualityPreference.normalize(""));
     }
 
-    @Test public void keepsExplicitUserQualityChoices() {
+    @Test public void migratesLegacyChoicesAndKeepsFhd() {
         assertEquals("highest", OfficialLiveQualityPreference.normalize("highest"));
-        assertEquals("auto", OfficialLiveQualityPreference.normalize("auto"));
+        assertEquals("highest", OfficialLiveQualityPreference.normalize("auto"));
         assertEquals("1080p", OfficialLiveQualityPreference.normalize("1080p"));
-        assertEquals("720p", OfficialLiveQualityPreference.normalize("720p"));
-        assertEquals("smooth", OfficialLiveQualityPreference.normalize("smooth"));
+        assertEquals("highest", OfficialLiveQualityPreference.normalize("720p"));
+        assertEquals("highest", OfficialLiveQualityPreference.normalize("smooth"));
     }
 
     @Test public void unsupportedPreferenceFallsBackToHighestQuality() {

@@ -37,6 +37,7 @@ function createHarness(options = {}) {
     getVideoPlaybackQuality() {
       return { totalVideoFrames: totalFrames, droppedVideoFrames: droppedFrames };
     },
+    pause() { this.paused = true; },
     removeAttribute() {},
     addEventListener(name, callback) {
       listeners.set(name, callback);
@@ -282,134 +283,88 @@ test('a rejected native fullscreen request is not retried on every mutation', as
   assert.equal(harness.fullscreenRequests, 1);
 });
 
-test('highest quality ramps one step at a time after stable playback', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 480, qualities: ['流畅', '高清', '超清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('highest');
-
-  assert.deepEqual(harness.qualityClicks, [], 'highest must not replace the adaptive stream before a frame is shown');
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(7);
-  assert.deepEqual(harness.qualityClicks, [], 'the first quality step must wait for a stable window');
-  harness.advanceStableSeconds(1);
-  assert.deepEqual(harness.qualityClicks, ['高清']);
-  harness.advanceStableSeconds(8);
-  assert.deepEqual(harness.qualityClicks, ['高清', '超清']);
-});
-
-test('highest quality does not downgrade a stream already at the best visible rank', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 480, qualities: ['流畅', '高清', '超清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('highest');
-  harness.video.videoHeight = 1080;
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(20);
-
+function play(options, preference = 'highest') {
+  const harness = createHarness(options);
+  vm.runInNewContext(fs.readFileSync(scriptPath, 'utf8'), harness.context);
+  harness.context.window.__starflowOfficialFullscreen.setQuality(preference);
   assert.deepEqual(harness.qualityClicks, []);
-});
-
-test('1080p preference degrades to the best available lower official quality', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 360, qualities: ['流畅', '高清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('1080p');
-
-  assert.deepEqual(harness.qualityClicks, [], 'fixed quality must wait until the first frame');
   harness.triggerFirstFrame();
-  harness.advanceStableSeconds(8);
-  assert.equal(harness.qualityClicks.at(-1), '高清');
+  return harness;
+}
+
+test('startup skips all low choices and waits for stability before UHD', () => {
+  const h = play({videoHeight:480, qualities:['流畅','高清','超清','4K']});
+  assert.deepEqual(h.qualityClicks, ['超清']);
+  h.advanceStableSeconds(7);
+  assert.deepEqual(h.qualityClicks, ['超清']);
+  h.advanceStableSeconds(1);
+  assert.deepEqual(h.qualityClicks, ['超清','4K']);
+  h.context.window.__starflowOfficialFullscreen.setQuality('1080p');
+  h.advanceStableSeconds(8);
+  assert.deepEqual(h.qualityClicks, ['超清','4K','超清']);
 });
 
-test('changing the quality preference applies the new ceiling after a stable window', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 480, qualities: ['高清', '超清', '4K'] });
-
-  vm.runInNewContext(source, harness.context);
-  const player = harness.context.window.__starflowOfficialFullscreen;
-  player.setQuality('highest');
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(8);
-  harness.advanceStableSeconds(8);
-  harness.advanceStableSeconds(8);
-  assert.deepEqual(harness.qualityClicks, ['高清', '超清', '4K']);
-
-  player.setQuality('720p');
-  harness.advanceStableSeconds(7);
-  assert.deepEqual(harness.qualityClicks, ['高清', '超清', '4K']);
-  harness.advanceStableSeconds(1);
-  assert.deepEqual(harness.qualityClicks, ['高清', '超清', '4K', '高清']);
+test('legacy settings cannot enable sub-FHD playback', () => {
+  for (const pref of ['720p','auto','smooth']) {
+    const h = play({videoHeight:720, qualities:['高清','超清']}, pref);
+    assert.deepEqual(h.qualityClicks, ['超清']);
+    assert.equal(h.context.window.__starflowOfficialFullscreen.getQuality(), 'highest');
+  }
 });
 
-test('auto quality leaves the official player adaptive choice untouched', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ qualities: ['流畅', '高清', '超清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('auto');
-
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(20);
-  assert.deepEqual(harness.qualityClicks, []);
+test('no menu, low-only and falsely labelled streams stop at the deadline', () => {
+  for (const qualities of [[], ['流畅','高清'], ['原画']]) {
+    const h = play({videoHeight:720, qualities}, '1080p');
+    h.advanceStableSeconds(7);
+    assert.equal(h.video.paused, false);
+    h.advanceStableSeconds(1);
+    assert.equal(h.video.paused, true);
+    assert.equal(h.player.attributes.get('data-starflow-low'), 'true');
+    h.context.window.__starflowOfficialFullscreen.exit();
+    assert.equal(h.player.attributes.has('data-starflow-low'), false);
+  }
 });
 
-test('highest quality waits for loadeddata and stable playback when frame callbacks are unavailable', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ supportsVideoFrameCallback: false, readyState: 0, videoHeight: 480, qualities: ['高清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('highest');
-  assert.deepEqual(harness.qualityClicks, []);
-  harness.trigger('loadeddata');
-  harness.advanceStableSeconds(8);
-  assert.equal(harness.qualityClicks.at(-1), '高清');
+test('an adaptive stream can recover on its own and is monitored thereafter', () => {
+  const h = play({videoHeight:720});
+  h.advanceStableSeconds(5);
+  h.video.videoHeight = 1080;
+  h.advanceStableSeconds(12);
+  assert.equal(h.video.paused, false);
+  h.video.videoHeight = 720;
+  h.advanceStableSeconds(9);
+  assert.equal(h.video.paused, true);
 });
 
-
-test('a stall after a quality upgrade falls back to adaptive playback', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 480, qualities: ['自动', '高清', '超清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('highest');
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(8);
-  assert.equal(harness.qualityClicks.at(-1), '高清');
-
-  harness.trigger('waiting');
-  assert.equal(harness.qualityClicks.at(-1), '自动');
+test('already high streams are never lowered to HD', () => {
+  const h = play({videoHeight:2160, qualities:['自动','高清']}, '1080p');
+  h.advanceStableSeconds(20);
+  assert.deepEqual(h.qualityClicks, []);
 });
 
-test('fallback uses the nearest lower rank when auto is unavailable', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 480, qualities: ['流畅', '标清', '高清', '超清'] });
-
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('highest');
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(8);
-  assert.equal(harness.qualityClicks.at(-1), '高清');
-
-  harness.trigger('waiting');
-  assert.deepEqual(harness.qualityClicks, ['高清', '标清']);
+test('1080 preference can use UHD if no FHD tier exists', () => {
+  const h = play({videoHeight:720, qualities:['高清','4K']}, '1080p');
+  h.advanceStableSeconds(12);
+  assert.deepEqual(h.qualityClicks, ['4K']);
+  assert.equal(h.video.paused, false);
 });
 
-test('a stalled media clock falls back to adaptive playback', () => {
-  const source = fs.readFileSync(scriptPath, 'utf8');
-  const harness = createHarness({ videoHeight: 480, qualities: ['自动', '高清'] });
+test('older WebViews wait for loadeddata and then skip 720p', () => {
+  const h = play({supportsVideoFrameCallback:false, readyState:0, videoHeight:480, qualities:['高清','超清']});
+  h.trigger('loadeddata');
+  assert.deepEqual(h.qualityClicks, ['超清']);
+});
 
-  vm.runInNewContext(source, harness.context);
-  harness.context.window.__starflowOfficialFullscreen.setQuality('highest');
-  harness.triggerFirstFrame();
-  harness.advanceStableSeconds(8);
-  assert.equal(harness.qualityClicks.at(-1), '高清');
-
-  harness.advanceWithoutPlayback(3);
-  assert.equal(harness.qualityClicks.at(-1), '自动');
+test('stall on UHD can fall back only to FHD, including a frozen media clock', () => {
+  for (const event of ['waiting', 'stalled', 'frozen']) {
+    const h = play({videoHeight:1080, qualities:['自动','高清','超清','4K']});
+    h.advanceStableSeconds(8);
+    if (event === 'frozen') h.advanceWithoutPlayback(3);
+    else h.trigger(event);
+    assert.deepEqual(h.qualityClicks, ['4K','超清']);
+    h.trigger('waiting');
+    assert.deepEqual(h.qualityClicks, ['4K','超清']);
+  }
 });
 
 test('reports actual video resolution from the official player', () => {

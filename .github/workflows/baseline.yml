@@ -87,4 +87,5 @@ jobs:
           retention-days: 14
           path: |
             app/build/outputs/apk/**/*.apk
+            app/build/outputs/apk/SHA256SUMS
             app/build/reports/**

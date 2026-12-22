@@ -8,11 +8,6 @@ public final class OfficialLiveQualityPreference {
     }
 
     public static String normalize(String preference) {
-        if ("highest".equals(preference) || "auto".equals(preference)
-                || "1080p".equals(preference) || "720p".equals(preference)
-                || "smooth".equals(preference)) {
-            return preference;
-        }
-        return DEFAULT;
+        return "1080p".equals(preference) ? preference : DEFAULT;
     }
 }

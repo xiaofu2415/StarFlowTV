@@ -52,6 +52,7 @@ import com.github.tvbox.osc.config.RemoteConfigManager;
 import com.github.tvbox.osc.live.FailoverDecision;
 import com.github.tvbox.osc.live.FailoverPolicy;
 import com.github.tvbox.osc.live.FailoverState;
+import com.github.tvbox.osc.live.LiveResolutionGate;
 import com.github.tvbox.osc.live.PlaybackEvent;
 import com.github.tvbox.osc.navigation.LiveKeyAction;
 import com.github.tvbox.osc.navigation.LiveKeyMapper;
@@ -167,8 +168,8 @@ public class LivePlayActivity extends BaseActivity {
     private LiveSettingItemAdapter liveSettingItemAdapter;
     private List<LiveSettingGroup> liveSettingGroupList = new ArrayList<>();
     private static final int OFFICIAL_QUALITY_GROUP_INDEX = 7;
-    private static final String[] OFFICIAL_QUALITY_LABELS = {"最高", "自动", "1080P", "720P", "流畅"};
-    private static final String[] OFFICIAL_QUALITY_VALUES = {"highest", "auto", "1080p", "720p", "smooth"};
+    private static final String[] OFFICIAL_QUALITY_LABELS = {"最高", "1080P"};
+    private static final String[] OFFICIAL_QUALITY_VALUES = {"highest", "1080p"};
 
     public static  int currentChannelGroupIndex = 0;
     private Handler mHandler = new Handler();
@@ -1455,6 +1456,8 @@ public class LivePlayActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        mHandler.removeCallbacks(checkLiveHeight);
+        resolutionGate.newSource();
         mHandler.removeCallbacks(mUpdateCheckRun);
         liveForegroundGate.onPause();
         officialErrorGate.onPause();
@@ -1467,6 +1470,8 @@ public class LivePlayActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        mHandler.removeCallbacks(checkLiveHeight);
+        resolutionGate.newSource();
         liveForegroundGate.onDestroy();
         liveConfigRequestId++;
         officialErrorGate.onDestroy();
@@ -1923,6 +1928,41 @@ public class LivePlayActivity extends BaseActivity {
         }
     }
 
+    private final LiveResolutionGate resolutionGate = new LiveResolutionGate();
+
+    private void noFhdSource() {
+        mHandler.removeCallbacks(checkLiveHeight);
+        mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
+        mHandler.removeCallbacks(mUpdateResolutionInfoRun);
+        if (mVideoView != null) mVideoView.release();
+        hideSwitchChannelSnapshot();
+        if (tvResolution != null) tvResolution.setVisibility(View.GONE);
+        Toast.makeText(this, "当前频道没有可确认的 1080P 及以上线路", Toast.LENGTH_LONG).show();
+    }
+
+    private final Runnable checkLiveHeight = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || isDestroyed() || exitingLivePlay || isOfficialWebPlayback()
+                    || currentLiveChannelItem == null || mVideoView == null || isSHIYI || isBack) return;
+            int state = mVideoView.getCurrentPlayState();
+            if (state != VideoView.STATE_PLAYING && state != VideoView.STATE_BUFFERED) return;
+            int[] size = mVideoView.getVideoSize();
+            int height = size != null && size.length >= 2 ? size[1] : 0;
+            if (!resolutionGate.expired(height, android.os.SystemClock.elapsedRealtime())) {
+                mHandler.postDelayed(this, 1000L);
+                return;
+            }
+            int next = resolutionGate.next(currentLiveChannelItem.getChannelUrls(),
+                    currentLiveChannelItem.getSourceIndex(), true);
+            if (next < 0) {
+                noFhdSource();
+                return;
+            }
+            currentLiveChannelItem.setSourceIndex(next);
+            playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
+        }
+    };
+
     private boolean playChannel(int channelGroupIndex, int liveChannelIndex, boolean changeSource) {
         if (changeSource && isOfficialItem(currentLiveChannelItem) && currentLiveChannelItem.getSourceNum() == 1) {
             Toast.makeText(this, "当前官方频道没有备用线路", Toast.LENGTH_SHORT).show();
@@ -1952,6 +1992,18 @@ public class LivePlayActivity extends BaseActivity {
             failoverState.recordSwitch(System.currentTimeMillis());
         }
 
+        mHandler.removeCallbacks(checkLiveHeight);
+        if (!changeSource) resolutionGate.newChannel();
+        else resolutionGate.newSource();
+        if (!isOfficialItem(currentLiveChannelItem)) {
+            int next = resolutionGate.next(currentLiveChannelItem.getChannelUrls(),
+                    currentLiveChannelItem.getSourceIndex(), false);
+            if (next < 0) {
+                noFhdSource();
+                return true;
+            }
+            currentLiveChannelItem.setSourceIndex(next);
+        }
         currentPlaybackStarted = false;
         officialRetryState.reset();
 
@@ -2483,6 +2535,10 @@ public class LivePlayActivity extends BaseActivity {
             public void playStateChanged(int playState) {
                 mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
                 if (isOfficialWebPlayback()) return;
+                mHandler.removeCallbacks(checkLiveHeight);
+                if (playState == VideoView.STATE_PLAYING || playState == VideoView.STATE_BUFFERED) {
+                    mHandler.post(checkLiveHeight);
+                }
                 switch (playState) {
                     case VideoView.STATE_IDLE:
                         // 空闲状态：播放器处于空闲，尚未开始播放。一般不需要自动换源。
